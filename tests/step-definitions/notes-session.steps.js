@@ -74,9 +74,9 @@ When(/^(I |we )*log in as "([^"]*)" with the password "([^"]*)"$/, async functio
  *
  */
 Given(/^(I am|we are) not logged in$/, async function (pronounCase) {
-  await h.go(this.page, h.url(this, '/auth'));
+  await h.go(this.page, h.url(this, '/auth'), this);
   await h.dropSession(this);
-  await h.go(this.page, h.url(this, '/auth'));
+  await h.go(this.page, h.url(this, '/auth'), this);
 });
 
 /**
@@ -93,7 +93,7 @@ Given(/^(I am|we are) not logged in$/, async function (pronounCase) {
  */
 Then(/^(I |we )*should be logged in as "([^"]*)"$/, async function (pronounCase, handle) {
   const user = h.resolveUser(this, handle);
-  const me = await h.until(async () => { const u = await h.currentUser(this); return u === user.username ? u : ''; }, h.WAIT.element);
+  const me = await h.until(async () => { const u = await h.currentUser(this); return u === user.username ? u : ''; }, h.wait(this));
   if (!me) {
     const now = await h.currentUser(this);
     const said = (await h.notes(this.page, this.amNotesAt)).join(' ');
@@ -115,7 +115,7 @@ Then(/^(I |we )*should be logged in as "([^"]*)"$/, async function (pronounCase,
  * Hint: Sign out first ("When I log out"); a refused sign-in leaves the session as it was.
  */
 Then(/^(I |we )*should not be logged in$/, async function (pronounCase) {
-  const gone = await h.until(async () => !(await h.currentUser(this)), h.WAIT.element);
+  const gone = await h.until(async () => !(await h.currentUser(this)), h.wait(this));
   if (!gone) {
     throw h.failure(this.page, `The browser is still signed in, as "${await h.currentUser(this)}".`, { hint: 'Sign out first ("When I log out"); a refused sign-in leaves the session as it was.' });
   }
@@ -135,17 +135,17 @@ Then(/^(I |we )*should not be logged in$/, async function (pronounCase) {
  */
 When(/^(I |we )*log out$/, async function (pronounCase) {
   const page = this.page;
-  if (!page.url().startsWith(h.base(this)) || new URL(page.url()).pathname.startsWith('/auth')) await h.go(page, h.url(this, '/'));
+  if (!page.url().startsWith(h.base(this)) || new URL(page.url()).pathname.startsWith('/auth')) await h.go(page, h.url(this, '/'), this);
   const menu = page.locator('aside button[aria-label^="Account:"]').first();
-  if (!(await h.until(() => menu.isVisible(), h.WAIT.element))) {
+  if (!(await h.until(() => menu.isVisible(), h.wait(this)))) {
     throw h.failure(page, 'The page has no account menu to sign out from.', { hint: 'Sign in first; the account menu is the button at the foot of the sidebar that names the account.' });
   }
   await menu.click();
   const out = page.getByText(h.exactly('Sign out')).last();
-  await out.waitFor({ state: 'visible', timeout: h.WAIT.element });
-  await h.actAndAwait(page, () => out.click(), 'SignOut', 8000);
-  await h.until(() => new URL(page.url()).pathname.startsWith('/auth'), h.WAIT.page);
-  await h.settle(page);
+  await out.waitFor({ state: 'visible', timeout: h.wait(this) });
+  await h.actAndAwait(page, () => out.click(), 'SignOut', h.wait(this, 'element'), this);
+  await h.until(() => new URL(page.url()).pathname.startsWith('/auth'), h.wait(this, 'page'));
+  await h.settle(page, h.wait(this, 'page'), this);
   this.amSignedIn = '';
 });
 
@@ -164,7 +164,7 @@ When(/^(I |we )*log out$/, async function (pronounCase) {
  */
 Then(/^the login should be refused with "([^"]*)"$/, async function (message) {
   const page = this.page;
-  const said = await h.until(async () => (await h.notes(page, this.amNotesAt)).join(' '), h.WAIT.element);
+  const said = await h.until(async () => (await h.notes(page, this.amNotesAt)).join(' '), h.wait(this));
   if (!said || !h.holds(said, message) || !new URL(page.url()).pathname.startsWith('/auth')) {
     throw h.failure(page, `The sign-in was not refused with "${message}": ${said ? `the page said "${said}"` : 'the page said nothing'}${new URL(page.url()).pathname.startsWith('/auth') ? '' : ', and it let the account in'}.`, { hint: 'Use the message the sign-in form shows under its fields.' });
   }
@@ -187,17 +187,17 @@ When(/^(I |we )*try to sign up as "([^"]*)" with the password "([^"]*)"$/, async
   const page = this.page;
   if (password && !this.amSecrets.includes(password)) this.amSecrets.push(password);
   await h.dropSession(this);
-  await h.go(page, h.url(this, '/auth/signup'));
+  await h.go(page, h.url(this, '/auth/signup'), this);
   const name = page.getByRole('textbox', { name: h.exactly('Username') });
-  if (!(await h.until(() => name.isVisible(), h.WAIT.page))) {
+  if (!(await h.until(() => name.isVisible(), h.wait(this, 'page')))) {
     throw h.failure(page, 'The page shows no sign-up form.', { found: h.fold(await page.locator('body').innerText().catch(() => '')).slice(0, 200), hint: 'Sign-up may be closed on this instance ("Then the sign-up page should be closed").' });
   }
   this.amNotesAt = await h.mark(page);
   await name.fill(username);
   await page.getByRole('textbox', { name: h.exactly('Password') }).fill(password);
   const button = page.locator('main').getByRole('button', { name: h.exactly('Sign up') });
-  await h.actAndAwait(page, () => button.click(), 'CreateUser', 6000);
-  await h.until(async () => (await h.notes(page, this.amNotesAt)).length > 0 || !new URL(page.url()).pathname.startsWith('/auth'), h.WAIT.element);
+  await h.actAndAwait(page, () => button.click(), 'CreateUser', h.wait(this, 'element'), this);
+  await h.until(async () => (await h.notes(page, this.amNotesAt)).length > 0 || !new URL(page.url()).pathname.startsWith('/auth'), h.wait(this));
   if (!new URL(page.url()).pathname.startsWith('/auth')) {
     throw h.failure(page, `The sign-up made an account "${username}": a suite never makes accounts.`, { hint: 'Use a username that is taken, or leave a field empty; remove the account the build did not make.' });
   }
@@ -217,7 +217,7 @@ When(/^(I |we )*try to sign up as "([^"]*)" with the password "([^"]*)"$/, async
  */
 Then(/^the sign-up should be refused with "([^"]*)"$/, async function (message) {
   const page = this.page;
-  const said = await h.until(async () => (await h.notes(page, this.amNotesAt)).join(' '), h.WAIT.element);
+  const said = await h.until(async () => (await h.notes(page, this.amNotesAt)).join(' '), h.wait(this));
   if (!said || !h.holds(said, message)) {
     throw h.failure(page, `The sign-up was not refused with "${message}": ${said ? `the page said "${said}"` : 'the page said nothing'}.`, { hint: 'Use the message the sign-up form shows under its fields.' });
   }
@@ -241,12 +241,12 @@ Then(/^the sign-up page should be (open|closed)$/, async function (state) {
   const visitor = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
   try {
     const v = await visitor.newPage();
-    await h.go(v, h.url(this, '/auth/signup'));
+    await h.go(v, h.url(this, '/auth/signup'), this);
     const now = await h.until(async () => {
       if (await v.getByRole('heading', { name: 'Create your account' }).isVisible().catch(() => false)) return 'open';
       if (/signups-closed/.test(v.url()) || /New accounts are disabled/i.test(await v.locator('body').innerText().catch(() => ''))) return 'closed';
       return '';
-    }, h.WAIT.page);
+    }, h.wait(this, 'page'));
     if (now !== state) {
       throw h.failure(page, `The sign-up page is ${now || 'neither open nor closed'}, not ${state}: ${now === 'open' ? 'it shows its form' : h.fold(await v.locator('body').innerText().catch(() => '')).slice(0, 160)}.`, { hint: 'The administrator turns sign-up off with "Disallow user registration" in the System settings.' });
     }
@@ -273,12 +273,12 @@ Then(/^the first administrator should be set up$/, async function () {
   const visitor = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
   try {
     const v = await visitor.newPage();
-    await h.go(v, h.url(this, '/auth/signup'));
+    await h.go(v, h.url(this, '/auth/signup'), this);
     const seen = await h.until(async () => {
       if (await v.getByRole('heading', { name: 'Set up your instance' }).isVisible().catch(() => false)) return 'setup';
       if (await v.locator('#signin-username, form input').first().isVisible().catch(() => false)) return 'form';
       return '';
-    }, h.WAIT.page);
+    }, h.wait(this, 'page'));
     if (seen !== 'form') {
       throw h.failure(page, `The instance has no administrator yet: the sign-up page ${seen === 'setup' ? 'offers to make it ("Set up your instance")' : 'shows no form at all'}.`, { hint: 'Build the app with its accounts first; the first account made is the administrator.' });
     }

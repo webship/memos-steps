@@ -29,6 +29,10 @@ Cucumber-js. The pack covers what a person does in the app, and what its adminis
 The app is a single-page application. It keeps the session in the browser's local storage and a refresh cookie, talks
 to its server with one POST request per action, and says what an action did in a short message. Every step waits for
 the page's load, for the request an action sends to come back, and for what it looks for. No step waits on the clock.
+Each wait has a ceiling from webship-js's `waitBudget`: `worldParameters.timeouts.lookup` (5 s by default) for a short
+look, `timeouts.step` (10 s) for what a step waits to see, `timeouts.page` (30 s) for a page or an answer of the server;
+`WEBSHIP_WAIT_LOOKUP`, `_STEP` and `_PAGE` win. An account may also come from `WEBSHIP_USER_<HANDLE>_USERNAME` and
+`_PASSWORD`.
 
 What a scenario makes is removed at its end, even when it fails, through the app's own REST API with the accounts it
 used: every note and comment whose text starts with "Webship test", live or archived, and every reaction it gave. A
@@ -131,6 +135,8 @@ worldParameters: {
     user: { username: 'user', password: process.env.CMS_USER_PASSWORD || 'dD.123123ddd' },
     user2: { username: 'user2', password: process.env.CMS_USER2_PASSWORD || 'dD.123123ddd' },
   },
+  // The ceilings of the waits, in ms (webship-js's waitBudget; WEBSHIP_WAIT_LOOKUP, _STEP and _PAGE win).
+  timeouts: { lookup: 5000, step: 10000, page: 30000 },
   // … webship-js's own parameters (minWaitTime, screenshot …)
 },
 ```

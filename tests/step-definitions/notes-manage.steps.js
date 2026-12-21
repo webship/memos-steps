@@ -30,7 +30,7 @@ const SHAPES = {
  *
  */
 When(/^(I |we )*go to the timeline$/, async function (pronounCase) {
-  await h.go(this.page, h.url(this, '/'));
+  await h.go(this.page, h.url(this, '/'), this);
   await h.closeWelcome(this.page);
 });
 
@@ -45,7 +45,7 @@ When(/^(I |we )*go to the timeline$/, async function (pronounCase) {
  *
  */
 When(/^(I |we )*go to the archive$/, async function (pronounCase) {
-  await h.go(this.page, h.url(this, '/archived'));
+  await h.go(this.page, h.url(this, '/archived'), this);
 });
 
 /**
@@ -64,7 +64,7 @@ When(/^(I |we )*go to the archive$/, async function (pronounCase) {
 Then(/^(I |we )*should( not)? see the note "([^"]*)"$/, async function (pronounCase, not, text) {
   const page = this.page;
   if (!not) { await h.needCard(this, text); return; }
-  const gone = await h.until(async () => !(await h.findCard(page, text, 0)), h.WAIT.element);
+  const gone = await h.until(async () => !(await h.findCard(page, text, 0)), h.wait(this));
   if (!gone) {
     throw h.failure(page, `A note on the page holds "${text}", which should not be seen.`, { found: h.quoted(await h.cardTexts(page)), hint: 'Check who may read it (its visibility) and which list the page shows.' });
   }
@@ -85,8 +85,8 @@ Then(/^(I |we )*should( not)? see the note "([^"]*)"$/, async function (pronounC
 Then(/^(I |we )*should see (\d+) notes?$/, async function (pronounCase, count) {
   const page = this.page;
   const want = Number(count);
-  await h.settle(page);
-  const n = await h.until(async () => { const c = await h.cards(page).count(); return c === want ? String(c) : ''; }, h.WAIT.element);
+  await h.settle(page, h.wait(this, 'page'), this);
+  const n = await h.until(async () => { const c = await h.cards(page).count(); return c === want ? String(c) : ''; }, h.wait(this));
   if (!n) {
     throw h.failure(page, `The page shows ${await h.cards(page).count()} notes, not ${want}.`, { found: h.quoted(await h.cardTexts(page)), hint: 'The timeline shows the account\'s own notes, a filter fewer.' });
   }
@@ -148,7 +148,7 @@ Then(/^the note "([^"]*)" should show "([^"]*)" as (bold|italic|a heading|a quot
 Then(/^the note "([^"]*)" should be visible to "([^"]*)"$/, async function (text, name) {
   const v = h.visibility(name);
   const card = await h.needCard(this, text);
-  const badge = await h.until(async () => { const b = await h.cardVisibility(card); return b === v.badge ? b : ''; }, h.WAIT.element);
+  const badge = await h.until(async () => { const b = await h.cardVisibility(card); return b === v.badge ? b : ''; }, h.wait(this));
   if (!badge) {
     const now = await h.cardVisibility(card);
     const said = Object.values(h.VISIBILITY).find((x) => x.badge === now);
@@ -176,13 +176,13 @@ When(/^(I |we )*edit the note "([^"]*)" to read "([^"]*)"$/, async function (pro
   const card = page.locator('main article').nth(await h.cardIndex(page, found));
   await h.noteAction(this, found, 'Edit');
   const editor = card.locator('.memo-editor-root[contenteditable="true"]').first();
-  await editor.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await editor.waitFor({ state: 'visible', timeout: h.wait(this) });
   await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Delete');
   await h.typeInto(page, editor, next);
   this.amMade = true;
-  const r = await h.actAndAwait(page, () => card.getByRole('button', { name: h.exactly('Update') }).click(), 'UpdateMemo');
+  const r = await h.actAndAwait(page, () => card.getByRole('button', { name: h.exactly('Update') }).click(), 'UpdateMemo', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not update the note "${text}"${r ? ` (it answered ${r.status()})` : ''}.`, { hint: 'Read the message on the page.' });
 });
 
@@ -204,9 +204,9 @@ When(/^(I |we )*change the visibility of the note "([^"]*)" to "([^"]*)"$/, asyn
   const card = page.locator('main article').nth(await h.cardIndex(page, found));
   await h.noteAction(this, found, 'Edit');
   const trigger = card.locator('button[aria-haspopup="menu"][title]').first();
-  await trigger.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await trigger.waitFor({ state: 'visible', timeout: h.wait(this) });
   await h.pickVisibility(this, trigger, name);
-  const r = await h.actAndAwait(page, () => card.getByRole('button', { name: h.exactly('Update') }).click(), 'UpdateMemo');
+  const r = await h.actAndAwait(page, () => card.getByRole('button', { name: h.exactly('Update') }).click(), 'UpdateMemo', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not update the note "${text}"${r ? ` (it answered ${r.status()})` : ''}.`, { hint: 'Read the message on the page.' });
 });
 
@@ -246,7 +246,7 @@ Then(/^the note "([^"]*)" should( not)? be pinned$/, async function (text, not) 
     if (!card) return false;
     const pinned = await card.locator('[role="img"][aria-label="Pinned"]').count() > 0;
     return pinned === !not;
-  }, h.WAIT.element);
+  }, h.wait(this));
   if (!ok) {
     await h.needCard(this, text);
     throw h.failure(this.page, `The note "${text}" is ${not ? '' : 'not '}pinned.`, { hint: not ? 'Unpin it from its menu ("When I unpin the note ...").' : 'Pin it from its menu ("When I pin the note ...").' });
@@ -267,7 +267,7 @@ Then(/^the note "([^"]*)" should( not)? be pinned$/, async function (text, not) 
  */
 Then(/^the note "([^"]*)" should be the first note$/, async function (text) {
   const page = this.page;
-  const ok = await h.until(async () => h.holds((await h.cardTexts(page))[0] || '', text) || h.holds(await h.cards(page).first().locator('[data-memo-content]').first().innerText().catch(() => ''), text), h.WAIT.element);
+  const ok = await h.until(async () => h.holds((await h.cardTexts(page))[0] || '', text) || h.holds((await h.cards(page).first().locator('[data-memo-content]').allInnerTexts())[0] || '', text), h.wait(this));
   if (!ok) {
     throw h.failure(page, `The first note is "${(await h.cardTexts(page))[0] || 'none'}", not "${text}".`, { hint: 'Pinned notes come first, then the newest.' });
   }
@@ -305,7 +305,7 @@ When(/^(I |we )*archive the note "([^"]*)"$/, async function (pronounCase, text)
  * Hint: Check the text (letter case does not matter) and that the note belongs to this list: the timeline shows the account's own notes, the archive its archived ones.
  */
 When(/^(I |we )*restore the note "([^"]*)"$/, async function (pronounCase, text) {
-  if (new URL(this.page.url()).pathname !== '/archived') await h.go(this.page, h.url(this, '/archived'));
+  if (new URL(this.page.url()).pathname !== '/archived') await h.go(this.page, h.url(this, '/archived'), this);
   const card = await h.needCard(this, text);
   const r = await h.noteAction(this, card, 'Restore', 'UpdateMemo');
   if (!r || !r.ok()) throw h.failure(this.page, `The app did not restore the note "${text}".`, { hint: 'Read the message on the page.' });
@@ -324,8 +324,8 @@ When(/^(I |we )*restore the note "([^"]*)"$/, async function (pronounCase, text)
  * Hint: Archive it from its menu in the timeline ("When I archive the note ...").
  */
 Then(/^the note "([^"]*)" should( not)? be in the archive$/, async function (text, not) {
-  await h.go(this.page, h.url(this, '/archived'));
-  const there = await h.findCard(this.page, text, not ? 1500 : h.WAIT.element);
+  await h.go(this.page, h.url(this, '/archived'), this);
+  const there = await h.findCard(this.page, text, not ? h.wait(this, 'lookup') : h.wait(this));
   if (Boolean(there) === Boolean(not)) {
     throw h.failure(this.page, not ? `The archive holds the note "${text}".` : `The archive holds no note "${text}".`, { found: h.quoted(await h.cardTexts(this.page)), hint: not ? 'Restore it from its menu in the archive ("When I restore the note ...").' : 'Archive it from its menu in the timeline ("When I archive the note ...").' });
   }
@@ -348,10 +348,10 @@ When(/^(I |we )*delete the note "([^"]*)"$/, async function (pronounCase, text) 
   const card = await h.needCard(this, text);
   await h.noteAction(this, card, 'Delete');
   const dialog = page.getByRole('alertdialog');
-  if (!(await h.until(() => dialog.isVisible(), h.WAIT.element))) {
+  if (!(await h.until(() => dialog.isVisible(), h.wait(this)))) {
     throw h.failure(page, `The app did not ask to confirm the deletion of the note "${text}".`, { hint: 'Deleting a note asks "Are you sure you want to delete this memo?".' });
   }
-  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Delete') }).click(), 'DeleteMemo');
+  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Delete') }).click(), 'DeleteMemo', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not delete the note "${text}".`, { hint: 'Read the message on the page.' });
 });
 
@@ -376,7 +376,7 @@ When(/^(I |we )*(tick|untick) the task "([^"]*)" of the note "([^"]*)"$/, async 
   if (i < 0) throw h.failure(page, `The note "${text}" has no task "${task}"; its tasks: ${h.quoted(labels)}.`, { hint: 'A task is a line "- [ ] ..." of the note\'s markdown.' });
   const box = boxes.nth(i);
   if ((await box.isChecked()) === (action === 'tick')) return;
-  await h.actAndAwait(page, () => box.click(), 'UpdateMemo');
+  await h.actAndAwait(page, () => box.click(), 'UpdateMemo', h.wait(this, 'request'), this);
 });
 
 /**
@@ -401,7 +401,7 @@ Then(/^the task "([^"]*)" of the note "([^"]*)" should be (done|open)$/, async f
     const i = labels.findIndex((l) => h.holds(l, task));
     if (i < 0) return '';
     return (await boxes.nth(i).isChecked()) === (state === 'done') ? 'yes' : '';
-  }, h.WAIT.element);
+  }, h.wait(this));
   if (!ok) {
     const card = await h.needCard(this, text);
     const labels = await card.locator('[data-memo-content] [data-list-type="task"] input[type="checkbox"]').evaluateAll((l) => l.map((b) => `${b.getAttribute('aria-label')}${b.checked ? ' (done)' : ''}`));
