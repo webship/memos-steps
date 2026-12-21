@@ -7,6 +7,7 @@
 const path = require('path');
 const fs = require('fs');
 const { When, Then, After } = require('@cucumber/cucumber');
+const { ifShown } = require('webship-js/tests/step-definitions/webship');
 const h = require('./notes-helpers');
 
 /** Whether the page is a note's own page. */
@@ -19,12 +20,13 @@ async function openNote(world, text) {
   const page = world.page;
   if (onNotePage(page)) {
     const first = h.cards(page).first();
-    if (h.holds(await first.locator('[data-memo-content]').first().innerText().catch(() => ''), text)) return first;
+    if (h.holds((await first.locator('[data-memo-content]').allInnerTexts())[0] || '', text)) return first;
   }
   const card = await h.needCard(world, text);
   const href = await h.cardLink(card);
-  await h.go(page, h.url(world, href));
-  await page.locator('main').getByRole('button', { name: h.exactly('Write a comment') }).first().waitFor({ state: 'visible', timeout: h.WAIT.page }).catch(() => {});
+  await h.go(page, h.url(world, href), world);
+  // The comment button shows once the note's page is drawn; a visitor's page has none, so it is waited for, not required.
+  await ifShown(page.locator('main').getByRole('button', { name: h.exactly('Write a comment') }), h.wait(world, 'page'));
   return h.cards(page).first();
 }
 
@@ -81,15 +83,15 @@ When(/^(I |we )*comment "([^"]*)" on the note "([^"]*)"$/, async function (prono
   if (!comment.startsWith(h.PREFIX)) throw h.friendly({ message: `A comment a scenario writes must start with "${h.PREFIX}".`, hint: 'So it is removed at the end of the scenario.' });
   await openNote(this, text);
   const write = page.locator('main').getByRole('button', { name: h.exactly('Write a comment') }).first();
-  if (!(await h.until(() => write.isVisible(), h.WAIT.element))) {
+  if (!(await h.until(() => write.isVisible(), h.wait(this)))) {
     throw h.failure(page, 'The note\'s page has no "Write a comment" button.', { hint: 'A visitor cannot comment; sign in first.' });
   }
   await write.click();
   const editor = page.locator('main .memo-editor-root[contenteditable="true"]').last();
-  await editor.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await editor.waitFor({ state: 'visible', timeout: h.wait(this) });
   await h.typeInto(page, editor, comment);
   this.amMade = true;
-  const r = await h.actAndAwait(page, () => page.locator('main').getByRole('button', { name: h.exactly('Comment') }).last().click(), 'CreateMemo');
+  const r = await h.actAndAwait(page, () => page.locator('main').getByRole('button', { name: h.exactly('Comment') }).last().click(), 'CreateMemo', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not take the comment${r ? ` (it answered ${r.status()})` : ''}.`, { hint: 'Read the message on the page.' });
 });
 
@@ -108,7 +110,7 @@ When(/^(I |we )*comment "([^"]*)" on the note "([^"]*)"$/, async function (prono
 Then(/^the note "([^"]*)" should have the comment "([^"]*)"$/, async function (text, comment) {
   const page = this.page;
   await openNote(this, text);
-  const ok = await h.until(async () => (await commentTexts(page)).some((t) => h.holds(t, comment)), h.WAIT.element);
+  const ok = await h.until(async () => (await commentTexts(page)).some((t) => h.holds(t, comment)), h.wait(this));
   if (!ok) throw h.failure(page, `The note "${text}" has no comment "${comment}"; its comments: ${h.quoted(await commentTexts(page))}.`, { hint: 'Comments show on the note\'s own page, under "Comments".' });
 });
 
@@ -127,7 +129,7 @@ Then(/^the note "([^"]*)" should have the comment "([^"]*)"$/, async function (t
 Then(/^the note "([^"]*)" should have (\d+) comments?$/, async function (text, count) {
   const page = this.page;
   await openNote(this, text);
-  const ok = await h.until(async () => (await commentTexts(page)).length === Number(count), h.WAIT.element);
+  const ok = await h.until(async () => (await commentTexts(page)).length === Number(count), h.wait(this));
   if (!ok) throw h.failure(page, `The note "${text}" has ${(await commentTexts(page)).length} comments, not ${count}.`, { found: h.quoted(await commentTexts(page)), hint: 'Comments show on the note\'s own page, under "Comments"; another account\'s comments count too.' });
 });
 
@@ -150,18 +152,18 @@ When(/^(I |we )*react with "([^"]*)" to the note "([^"]*)"$/, async function (pr
   await card.hover();
   await card.getByRole('button', { name: h.exactly('Add reaction') }).first().click();
   const picker = page.locator('[role=dialog]').filter({ has: page.locator('[role=grid]') }).last();
-  await picker.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await picker.waitFor({ state: 'visible', timeout: h.wait(this) });
   const search = picker.getByRole('combobox').first();
   if (await search.isVisible().catch(() => false)) await search.fill(emoji);
   const cell = picker.getByRole('gridcell', { name: h.exactly(emoji) }).first();
-  if (!(await h.until(() => cell.isVisible(), h.WAIT.element))) {
-    await page.keyboard.press('Escape').catch(() => {});
+  if (!(await h.until(() => cell.isVisible(), h.wait(this)))) {
+    await page.keyboard.press('Escape');
     throw h.failure(page, `The emoji picker has no "${emoji}".`, { hint: 'Use the name the picker gives the emoji (hover it): "thumbs up", "red heart", "party popper", "rocket", ...' });
   }
   this.amReacted = (this.amReacted || []).concat([{ handle: this.amSignedIn, text, emoji }]);
-  const r = await h.actAndAwait(page, () => cell.click(), 'UpsertMemoReaction');
+  const r = await h.actAndAwait(page, () => cell.click(), 'UpsertMemoReaction', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not take the reaction "${emoji}".`, { hint: 'Read the message on the page.' });
-  await page.keyboard.press('Escape').catch(() => {});
+  await page.keyboard.press('Escape');
 });
 
 /**
@@ -181,7 +183,7 @@ When(/^(I |we )*take back my reaction "([^"]*)" to the note "([^"]*)"$/, async f
   const card = await h.needCard(this, text);
   const mine = (await reactions(card)).find((r) => h.same(r.name, emoji) && r.pressed);
   if (!mine) throw h.failure(page, `The note "${text}" has no reaction "${emoji}" of this account to take back.`, { found: h.quoted((await reactions(card)).map((r) => r.label)), hint: 'React first ("When I react with ... to the note ...").' });
-  const r = await h.actAndAwait(page, () => card.locator(`button[aria-pressed="true"][aria-label="${mine.label.replace(/"/g, '\\"')}"]`).click(), /Reaction/);
+  const r = await h.actAndAwait(page, () => card.locator(`button[aria-pressed="true"][aria-label="${mine.label.replace(/"/g, '\\"')}"]`).click(), /Reaction/, h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not take back the reaction "${emoji}".`, { hint: 'Read the message on the page.' });
 });
 
@@ -213,7 +215,7 @@ Then(/^the note "([^"]*)" should( not)? have the reaction "([^"]*)"(?: from "([^
   const ok = await h.until(async () => {
     const card = await h.findCard(page, text, 0);
     return card ? matches(await reactions(card)) === !not : false;
-  }, h.WAIT.element);
+  }, h.wait(this));
   if (!ok) {
     const card = await h.needCard(this, text);
     const list = await reactions(card);
@@ -243,11 +245,11 @@ When(/^(I |we )*attach the file "([^"]*)" to the note$/, async function (pronoun
   const c = await h.needComposer(this);
   await c.add.click();
   const item = page.getByRole('menuitem', { name: h.exactly('Add attachment') });
-  await item.waitFor({ state: 'visible', timeout: h.WAIT.element });
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: h.WAIT.element }), item.click()]);
+  await item.waitFor({ state: 'visible', timeout: h.wait(this) });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: h.wait(this) }), item.click()]);
   await chooser.setFiles(full);
   const name = path.basename(full);
-  const shown = await h.until(async () => h.holds(await c.box.innerText().catch(() => ''), name), h.WAIT.element);
+  const shown = await h.until(async () => h.holds(await c.box.innerText().catch(() => ''), name), h.wait(this));
   if (!shown) throw h.failure(page, `The composer does not show the file "${name}".`, { hint: 'The file may be larger than the instance allows.' });
 });
 
@@ -270,7 +272,7 @@ Then(/^the note "([^"]*)" should have the attachment "([^"]*)"$/, async function
     if (!card) return [];
     return card.locator('a[href*="/file/attachments/"]').evaluateAll((l) => l.map((a) => decodeURIComponent((a.getAttribute('href') || '').split('/').pop() || '')));
   };
-  const ok = await h.until(async () => (await files()).some((f) => h.same(f, name)), h.WAIT.element);
+  const ok = await h.until(async () => (await files()).some((f) => h.same(f, name)), h.wait(this));
   if (!ok) {
     await h.needCard(this, text);
     throw h.failure(page, `The note "${text}" has no attachment "${name}"; its files: ${h.quoted(await files())}.`, { hint: 'Attach the file in the composer before saving ("When I attach the file ... to the note").' });
@@ -288,7 +290,7 @@ Then(/^the note "([^"]*)" should have the attachment "([^"]*)"$/, async function
  *
  */
 When(/^(I |we )*go to the attachments$/, async function (pronounCase) {
-  await h.go(this.page, h.url(this, '/attachments'));
+  await h.go(this.page, h.url(this, '/attachments'), this);
 });
 
 /**
@@ -306,12 +308,13 @@ When(/^(I |we )*go to the attachments$/, async function (pronounCase) {
 Then(/^the attachments should( not)? list "([^"]*)"$/, async function (not, name) {
   const page = this.page;
   const names = () => page.locator('main article [title]').evaluateAll((l) => l.map((e) => e.getAttribute('title')));
-  const ok = await h.until(async () => (await names()).some((n) => h.same(n, name)) === !not, not ? 3000 : h.WAIT.element);
+  const ok = await h.until(async () => (await names()).some((n) => h.same(n, name)) === !not, not ? h.wait(this, 'lookup') : h.wait(this));
   if (!ok) throw h.failure(page, not ? `The attachments list "${name}".` : `The attachments do not list "${name}"; they list ${h.quoted(await names())}.`, { hint: 'The page lists the files of the account\'s notes; a file leaves it with its note.' });
 });
 
 // The reactions a scenario gave are taken back at its end, through the app's API, as the account that gave them: every
-// reaction of that account on the note it reacted to.
+// reaction of that account on the note it reacted to. Best effort: a call that fails here must not hide the scenario's
+// own result.
 After(async function () {
   for (const r of this.amReacted || []) {
     if (!r.handle) continue;

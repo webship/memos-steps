@@ -39,7 +39,7 @@ async function keepUserSetting(world, handle, key) {
 async function systemSwitch(world, label) {
   const page = world.page;
   const box = page.locator('main').getByRole('checkbox', { name: h.exactly(label) });
-  if (!(await h.until(() => box.isVisible(), h.WAIT.page))) {
+  if (!(await h.until(() => box.isVisible(), h.wait(world, 'page')))) {
     const offered = await page.locator('main [role="checkbox"]').evaluateAll((l) => l.map((b) => { const id = b.getAttribute('aria-labelledby'); const e = id && document.getElementById(id); return e ? e.textContent.trim() : ''; })).catch(() => []);
     throw h.failure(page, `The System section has no switch "${label}".`, { found: h.quoted(offered), hint: 'Only an administrator sees the System section; use the label the page shows.' });
   }
@@ -78,8 +78,8 @@ When(/^(I |we )*go to the settings section "([^"]*)"$/, async function (pronounC
  */
 Then(/^the settings should( not)? offer the section "([^"]*)"$/, async function (not, section) {
   const page = this.page;
-  if (!new URL(page.url()).pathname.startsWith('/setting')) await h.go(page, h.url(this, '/setting'));
-  await page.locator('aside a[href^="/setting#"]').first().waitFor({ state: 'visible', timeout: h.WAIT.page });
+  if (!new URL(page.url()).pathname.startsWith('/setting')) await h.go(page, h.url(this, '/setting'), this);
+  await page.locator('aside a[href^="/setting#"]').first().waitFor({ state: 'visible', timeout: h.wait(this, 'page') });
   const offered = await page.locator('aside a[href^="/setting#"]').allInnerTexts();
   if (offered.some((t) => h.same(t, section)) === Boolean(not)) {
     throw h.failure(page, not ? `The settings offer the section "${section}", which they should not.` : `The settings do not offer the section "${section}".`, { found: h.quoted(offered), hint: 'Only an administrator sees Member, System, Storage, SSO and the other instance sections.' });
@@ -113,9 +113,9 @@ When(/^(I |we )*change my nickname to "([^"]*)"$/, async function (pronounCase, 
   await page.locator('main').getByRole('button', { name: h.exactly('Edit') }).first().click();
   const dialog = page.getByRole('dialog').last();
   const field = dialog.locator('#displayName');
-  await field.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await field.waitFor({ state: 'visible', timeout: h.wait(this) });
   await field.fill(nickname);
-  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Save') }).click(), 'UpdateUser');
+  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Save') }).click(), 'UpdateUser', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not save the nickname${r ? ` (it answered ${r.status()})` : ''}.`, { found: h.quoted(await h.notes(page)), hint: 'The administrator may forbid nickname changes ("Disallow changing nickname" in System).' });
 });
 
@@ -134,7 +134,7 @@ When(/^(I |we )*change my nickname to "([^"]*)"$/, async function (pronounCase, 
 Then(/^my nickname should be "([^"]*)"$/, async function (nickname) {
   const page = this.page;
   await h.openSettings(this, 'My Account');
-  const ok = await h.until(async () => h.holds(await page.locator('main').innerText(), nickname), h.WAIT.element);
+  const ok = await h.until(async () => h.holds(await page.locator('main').innerText(), nickname), h.wait(this));
   if (!ok) {
     const info = h.fold(await page.locator('main').innerText()).split('Edit')[0].replace(/^My Account Account Information/i, '').trim();
     throw h.failure(page, `The account shows the nickname "${info}", not "${nickname}".`, { hint: 'Change it in My Account ("When I change my nickname to ...").' });
@@ -161,11 +161,11 @@ When(/^(I |we )*try to change my password to "([^"]*)" and "([^"]*)"$/, async fu
   await h.openSettings(this, 'My Account');
   await page.locator('main').getByRole('button', { name: h.exactly('Change password') }).click();
   const dialog = page.getByRole('dialog').last();
-  await dialog.locator('#newPassword').waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await dialog.locator('#newPassword').waitFor({ state: 'visible', timeout: h.wait(this) });
   await dialog.locator('#newPassword').fill(first);
   await dialog.locator('#newPasswordAgain').fill(second);
   this.amNotesAt = await h.mark(page);
-  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Save') }).click(), 'UpdateUser', 3000);
+  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Save') }).click(), 'UpdateUser', h.wait(this, 'lookup'), this);
   if (r && r.ok()) throw h.failure(page, 'The app changed the password although the two differ.', { hint: 'This is a fault of the app: report it.' });
 });
 
@@ -185,13 +185,13 @@ Then(/^the password change should be refused with "([^"]*)"$/, async function (m
   const page = this.page;
   const said = await h.until(async () => {
     const n = (await h.notes(page, this.amNotesAt)).join(' ');
-    const d = await page.getByRole('dialog').last().innerText().catch(() => '');
+    const d = (await page.getByRole('dialog').allInnerTexts()).pop() || '';
     return h.holds(n, message) || h.holds(d, message) ? n || d : '';
-  }, h.WAIT.element);
+  }, h.wait(this));
   if (!said) {
     throw h.failure(page, `The password form was not refused with "${message}": the page said "${(await h.notes(page, this.amNotesAt)).join(' ') || 'nothing'}".`, { hint: 'Use the message the page shows when the form refuses.' });
   }
-  await page.keyboard.press('Escape').catch(() => {});
+  await page.keyboard.press('Escape');
 });
 
 /**
@@ -217,11 +217,11 @@ When(/^(I |we )*set the default visibility of my notes to "([^"]*)"$/, async fun
   await h.openSettings(this, 'Preferences');
   const row = page.locator('main div').filter({ has: page.getByText(h.exactly('Default memo visibility')) }).filter({ has: page.getByRole('combobox') }).last();
   const menu = row.getByRole('combobox').last();
-  await menu.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await menu.waitFor({ state: 'visible', timeout: h.wait(this) });
   await menu.click();
   const option = page.getByRole('option', { name: h.exactly(v.badge) });
-  await option.waitFor({ state: 'visible', timeout: h.WAIT.element });
-  const r = await h.actAndAwait(page, () => option.click(), 'UpdateUserSetting');
+  await option.waitFor({ state: 'visible', timeout: h.wait(this) });
+  const r = await h.actAndAwait(page, () => option.click(), 'UpdateUserSetting', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, 'The app did not save the default visibility.', { hint: 'Read the message on the page.' });
 });
 
@@ -244,7 +244,7 @@ Then(/^the member "([^"]*)" should be listed as "([^"]*)"(?: and "([^"]*)")?$/, 
   if (!/#member/.test(page.url())) await h.openSettings(this, 'Member');
   // A row of the list: its lines are the nickname (and "Yourself"), "@<username>", the role and the state.
   const rowIndex = () => page.locator('main li').evaluateAll((list, name) => list.findIndex((li) => (li.innerText || '').split('\n').some((l) => l.trim() === `@${name}`)), user.username);
-  const found = await h.until(async () => { const i = await rowIndex(); return i >= 0 ? String(i) : ''; }, h.WAIT.page);
+  const found = await h.until(async () => { const i = await rowIndex(); return i >= 0 ? String(i) : ''; }, h.wait(this, 'page'));
   if (!found) {
     const all = await page.locator('main li').allInnerTexts();
     throw h.failure(page, `The member list does not show "@${user.username}".`, { found: h.quoted(all.map((t) => h.fold(t))), hint: 'The build of the app makes the accounts of the users registry.' });
@@ -277,11 +277,11 @@ When(/^(I |we )*try to add the member "([^"]*)" with the password "([^"]*)"$/, a
   if (!/#member/.test(page.url())) await h.openSettings(this, 'Member');
   await page.locator('main').getByRole('button', { name: h.exactly('Create') }).click();
   const dialog = page.getByRole('dialog').last();
-  await dialog.locator('#username').waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await dialog.locator('#username').waitFor({ state: 'visible', timeout: h.wait(this) });
   await dialog.locator('#username').fill(username);
   await dialog.locator('#password').fill(password);
   this.amNotesAt = await h.mark(page);
-  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Confirm') }).click(), 'CreateUser', 6000);
+  const r = await h.actAndAwait(page, () => dialog.getByRole('button', { name: h.exactly('Confirm') }).click(), 'CreateUser', h.wait(this, 'element'), this);
   if (r && r.ok()) throw h.failure(page, `The form made the member "${username}": a suite never makes accounts.`, { hint: 'Use a username that is taken; remove the account the build did not make.' });
 });
 
@@ -299,9 +299,9 @@ When(/^(I |we )*try to add the member "([^"]*)" with the password "([^"]*)"$/, a
  */
 Then(/^the new member should be refused with "([^"]*)"$/, async function (message) {
   const page = this.page;
-  const said = await h.until(async () => (await h.notes(page, this.amNotesAt)).join(' '), h.WAIT.element);
+  const said = await h.until(async () => (await h.notes(page, this.amNotesAt)).join(' '), h.wait(this));
   if (!said || !h.holds(said, message)) throw h.failure(page, `The new member was not refused with "${message}": the page said "${said || 'nothing'}".`, { hint: 'Use the message the page shows when the form refuses.' });
-  await page.keyboard.press('Escape').catch(() => {});
+  await page.keyboard.press('Escape');
 });
 
 /**
@@ -327,9 +327,9 @@ When(/^(I |we )*turn (on|off) "([^"]*)" in the system settings$/, async function
   const on = (await box.getAttribute('aria-checked')) === 'true';
   if (on === (state === 'on')) return;
   await box.click();
-  await h.until(async () => ((await box.getAttribute('aria-checked')) === 'true') === (state === 'on'), h.WAIT.element);
+  await h.until(async () => ((await box.getAttribute('aria-checked')) === 'true') === (state === 'on'), h.wait(this));
   const save = page.locator('main').getByRole('button', { name: h.exactly('Save') }).last();
-  const r = await h.actAndAwait(page, () => save.click(), 'UpdateInstanceSetting');
+  const r = await h.actAndAwait(page, () => save.click(), 'UpdateInstanceSetting', h.wait(this, 'request'), this);
   if (!r || !r.ok()) throw h.failure(page, `The app did not save "${label}"${r ? ` (it answered ${r.status()})` : ''}.`, { hint: 'Read the message on the page.' });
 });
 
@@ -349,6 +349,6 @@ Then(/^"([^"]*)" should be (on|off) in the system settings$/, async function (la
   const page = this.page;
   if (!/#system/.test(page.url())) await h.openSettings(this, 'System');
   const box = await systemSwitch(this, label);
-  const ok = await h.until(async () => ((await box.getAttribute('aria-checked')) === 'true') === (state === 'on'), h.WAIT.element);
+  const ok = await h.until(async () => ((await box.getAttribute('aria-checked')) === 'true') === (state === 'on'), h.wait(this));
   if (!ok) throw h.failure(page, `"${label}" is ${state === 'on' ? 'off' : 'on'} in the system settings, not ${state}.`, { hint: `Turn it ${state} ("When I turn ${state} ... in the system settings").` });
 });

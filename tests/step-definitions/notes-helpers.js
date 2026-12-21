@@ -23,8 +23,27 @@ const webship = require('webship-js/tests/step-definitions/webship');
 // The scenario that runs now: a failure's whole text is masked.
 let current = null;
 
-// The budgets of the waits (milliseconds): each is a ceiling, not a pause. The step timeout is webship-js's (45 s).
-const WAIT = { element: 10000, request: 20000, page: 30000 };
+// The budgets of the waits: each is a ceiling, not a pause, and each comes from webship-js's waitBudget
+// (WEBSHIP_WAIT_LOOKUP / _STEP / _PAGE, then worldParameters.timeouts.lookup / .step / .page, then 5 s / 10 s / 30 s),
+// kept below the step timeout (45 s). `element`: what a step waits to see after an action; `request` and `page`: an
+// answer of the server or a page; `lookup`: a short look (a notice that shows only sometimes, a call an action may not
+// make, the settling of the page after an action).
+const WAIT_KINDS = { lookup: 'lookup', element: 'step', step: 'step', request: 'page', page: 'page' };
+
+/** The configured length (ms) of a wait of a kind ("lookup", "element", "request", "page"), for the World of the step. */
+function wait(world, kind = 'element') {
+  return webship.waitBudget(world, WAIT_KINDS[kind] || kind);
+}
+
+/**
+ * Deprecated: use wait(world, kind), which reads worldParameters.timeouts too. Kept for 2.0.x: the same lengths from
+ * WEBSHIP_WAIT_STEP / _PAGE and webship-js's defaults.
+ */
+const WAIT = {
+  get element() { return wait(undefined, 'element'); },
+  get request() { return wait(undefined, 'request'); },
+  get page() { return wait(undefined, 'page'); },
+};
 
 // What a scenario names the things it makes: they are removed at its end.
 const PREFIX = 'Webship test';
@@ -84,28 +103,32 @@ function settings(world) {
 }
 
 /**
- * An account of the users registry (worldParameters.users) by its handle; its password is noted as a secret. An account
- * has `username` (it signs in with it; the handle by default) and `password`.
+ * An account of the users registry (worldParameters.users) by its handle, with webship-js's resolveUser
+ * (WEBSHIP_USER_<HANDLE>_USERNAME and _PASSWORD win; an unknown handle fails with the handles there are); its
+ * password is noted as a secret. An account has `username` (it signs in with it; the handle by default) and
+ * `password`.
  */
 function resolveUser(world, handle) {
-  const users = (world.parameters && world.parameters.users) || {};
-  const user = users[handle];
-  if (!user) {
-    throw friendly({ message: `The users registry has no account "${handle}".`, hint: `Add it to worldParameters.users in cucumber.js; it has ${Object.keys(users).map((u) => `"${u}"`).join(', ') || 'none'}.` });
-  }
+  const user = webship.resolveUser(world, handle);
   if (!user.password) throw friendly({ message: `The account "${handle}" of the users registry has no password.`, hint: 'Give it one in worldParameters.users.' });
-  if (!world.amSecrets.includes(user.password)) world.amSecrets.push(user.password);
-  return { handle, username: user.username || handle, password: user.password };
+  if (world.amSecrets && !world.amSecrets.includes(user.password)) world.amSecrets.push(user.password);
+  return { handle: user.handle, username: user.username, password: user.password };
 }
 
-/** Wait until fn() gives a truthy value (polled every 100 ms within the budget); returns the last value. */
+/**
+ * Wait until fn() gives a truthy value, within the budget (ms; give wait(world, kind)), with webship-js's `eventually`.
+ * Returns that value, or undefined when it did not come in time: the step then fails with what it read, in its own
+ * words. (eventually reads an error of fn() as "not yet", so what it throws is the wait running out.) A budget of 0
+ * reads once. A read must not wait for an element: it runs inside the wait.
+ */
 async function until(fn, budget = WAIT.element) {
-  const end = Date.now() + budget;
-  let value;
-  for (;;) {
-    try { value = await fn(); } catch (e) { value = undefined; }
-    if (value || Date.now() > end) return value;
-    await new Promise((r) => setTimeout(r, 100));
+  if (!(budget > 0)) {
+    try { return await fn(); } catch (e) { return undefined; }
+  }
+  try {
+    return await webship.eventually(undefined, fn, (value) => Boolean(value), { timeout: budget });
+  } catch (e) {
+    return undefined;
   }
 }
 
@@ -147,28 +170,33 @@ function visibility(name) {
   return v;
 }
 
-/** Wait until the page has loaded and the app has drawn its screen (the main area, or the sign-in form). */
-async function settle(page, budget = WAIT.page) {
-  await page.waitForLoadState('domcontentloaded', { timeout: budget }).catch(() => {});
-  await webship.smartSettle(page, Math.min(budget, 2500)).catch(() => {});
+/**
+ * Wait until the page has loaded and the app has drawn its screen (the main area, or the sign-in form). The budget is
+ * the page's (wait(world, 'page')); the page settles (webship-js's smartSettle) for at most the lookup length.
+ */
+async function settle(page, budget = WAIT.page, world) {
+  try {
+    await page.waitForLoadState('domcontentloaded', { timeout: budget });
+  } catch (e) {
+    if (!webship.isTimeout(e)) throw e;
+  }
+  await webship.smartSettle(page, wait(world, 'lookup'));
   const drawn = await until(() => page.evaluate(() => Boolean(document.querySelector('main, form, #signin-username'))), budget);
   if (!drawn) throw failure(page, 'The app kept drawing its first screen.', { hint: 'Open the address in a browser; the app may still be starting, or its scripts failed to load.' });
 }
 
-/** Open an address of the app and wait until its page has settled; returns the response. */
-async function go(page, address) {
-  let response = null;
-  for (let i = 0; ; i += 1) {
-    try {
-      response = await page.goto(address, { waitUntil: 'domcontentloaded', timeout: WAIT.page });
-      break;
-    } catch (e) {
-      if (i >= 2 || !/ERR_ABORTED|interrupted|ERR_NETWORK_CHANGED|ERR_CONNECTION_REFUSED/i.test(e.message)) throw e;
-      await new Promise((r) => setTimeout(r, 1000));
-    }
+/**
+ * Open an address of the app with webship-js's gotoUrl and wait until its page has settled. A load the app interrupts
+ * with a navigation of its own (a redirect to the sign-in page) is not an error: the page then shows where the app
+ * went, and the step checks what it shows (webship/webship-js#792).
+ */
+async function go(page, address, world) {
+  try {
+    await webship.gotoUrl(page, address);
+  } catch (e) {
+    if (!/interrupted by another navigation|net::ERR_ABORTED|NS_BINDING_ABORTED/i.test(String((e && e.message) || ''))) throw e;
   }
-  await settle(page);
-  return response;
+  await settle(page, wait(world, 'page'), world);
 }
 
 /** Whether a response is the answer of the app's server to a call of one of its methods (a name or a pattern). */
@@ -182,12 +210,15 @@ function isCall(method) {
  * as "CreateMemo", or a pattern), then for the page to settle. Returns the response, or null when none came back in
  * the budget.
  */
-async function actAndAwait(page, action, method, budget = WAIT.request) {
+async function actAndAwait(page, action, method, budget = WAIT.request, world) {
   const [response] = await Promise.all([
-    page.waitForResponse(isCall(method), { timeout: budget }).catch(() => null),
+    page.waitForResponse(isCall(method), { timeout: budget }).catch((e) => {
+      if (webship.isTimeout(e)) return null;
+      throw e;
+    }),
     action(),
   ]);
-  await webship.smartSettle(page, 1500).catch(() => {});
+  await webship.smartSettle(page, wait(world, 'lookup'));
   return response;
 }
 
@@ -209,9 +240,9 @@ async function currentUser(world) {
 async function dropSession(world) {
   const page = world.page;
   if (page.url().startsWith(base(world))) {
-    await page.evaluate(() => { for (const k of Object.keys(window.localStorage)) if (/token/i.test(k)) window.localStorage.removeItem(k); }).catch(() => {});
+    await page.evaluate(() => { for (const k of Object.keys(window.localStorage)) if (/token/i.test(k)) window.localStorage.removeItem(k); });
   }
-  await page.context().clearCookies({ domain: new URL(base(world)).hostname }).catch(() => {});
+  await page.context().clearCookies({ domain: new URL(base(world)).hostname });
   world.amSignedIn = '';
 }
 
@@ -239,26 +270,34 @@ function signInForm(page) {
 async function submitSignIn(world, username, password) {
   const page = world.page;
   await dropSession(world);
-  await go(page, url(world, '/auth'));
+  await go(page, url(world, '/auth'), world);
   const form = signInForm(page);
-  if (!(await until(() => form.username.isVisible(), WAIT.page))) {
+  if (!(await until(() => form.username.isVisible(), wait(world, 'page')))) {
     throw failure(page, 'The app shows no sign-in form.', { hint: 'Open /auth of the app in a browser; its scripts may have failed to load.' });
   }
   world.amNotesAt = await mark(page);
-  await form.username.fill(username);
-  await form.password.fill(password);
-  await actAndAwait(page, () => form.button.click(), 'SignIn', 8000);
-  await until(async () => !new URL(page.url()).pathname.startsWith('/auth') || (await notes(page, world.amNotesAt)).length > 0, WAIT.element);
-  await settle(page);
+  await webship.fillLocator(page, form.username, username, 'Username');
+  await webship.fillLocator(page, form.password, password, 'Password');
+  await actAndAwait(page, () => webship.clickLocator(page, form.button, 'Sign in', { world }), 'SignIn', wait(world, 'element'), world);
+  await until(async () => !new URL(page.url()).pathname.startsWith('/auth') || (await notes(page, world.amNotesAt)).length > 0, wait(world));
+  await settle(page, wait(world, 'page'), world);
 }
 
-/** Close the welcome guide a new account sees on its own timeline, if it shows. */
-async function closeWelcome(page) {
-  const guide = page.getByRole('dialog', { name: 'Welcome to Memos' }).or(page.locator('[role=dialog]').filter({ has: page.getByRole('button', { name: exactly('Skip') }) }));
-  if (await guide.first().isVisible().catch(() => false)) {
-    await guide.first().getByRole('button', { name: exactly('Skip') }).click().catch(() => {});
-    await until(async () => !(await guide.first().isVisible().catch(() => false)), WAIT.element);
+/**
+ * Close the welcome guide a new account sees on its own timeline, if it shows (webship-js's ifShown, for the lookup
+ * length). It is looked for once per account and scenario.
+ */
+async function closeWelcome(page, world) {
+  if (world) {
+    world.amWelcomeChecked = world.amWelcomeChecked || [];
+    if (world.amWelcomeChecked.includes(world.amSignedIn)) return;
   }
+  const guide = page.getByRole('dialog', { name: 'Welcome to Memos' }).or(page.locator('[role=dialog]').filter({ has: page.getByRole('button', { name: exactly('Skip') }) }));
+  await webship.ifShown(guide, wait(world, 'lookup'), async (shown) => {
+    await webship.clickLocator(page, shown.getByRole('button', { name: exactly('Skip') }), 'Skip', { world });
+    await guide.first().waitFor({ state: 'hidden', timeout: wait(world) });
+  });
+  if (world) world.amWelcomeChecked.push(world.amSignedIn);
 }
 
 /** Sign in with an account of the users registry, through the sign-in form, unless the page's session is already it. */
@@ -270,14 +309,14 @@ async function signInAs(world, handle) {
   const who = await until(async () => {
     const me = await currentUser(world);
     return me === user.username ? me : '';
-  }, WAIT.element);
+  }, wait(world));
   if (!who) {
     const said = (await notes(page, world.amNotesAt)).join(' ');
     throw failure(page, `The "${handle}" user could not sign in${said ? `: ${said}` : '.'}`, { hint: `Check its username and password in worldParameters.users; the build of the app makes the account "${user.username}".` });
   }
   world.amSignedIn = handle;
   if (!world.amUsed.includes(handle)) world.amUsed.push(handle);
-  await closeWelcome(page);
+  await closeWelcome(page, world);
 }
 
 /** The composer of a new note (the editor on top of the timeline), its parts. */
@@ -296,10 +335,10 @@ function composer(page) {
 async function needComposer(world) {
   const page = world.page;
   const c = composer(page);
-  if (!(await until(() => c.editor.isVisible(), WAIT.page))) {
+  if (!(await until(() => c.editor.isVisible(), wait(world, 'page')))) {
     throw failure(page, 'The page shows no composer for a new note.', { hint: 'Sign in first and open the timeline ("When I go to the timeline"); a visitor cannot write.' });
   }
-  await closeWelcome(page);
+  await closeWelcome(page, world);
   return c;
 }
 
@@ -316,16 +355,16 @@ async function cardTexts(page) {
   })).catch(() => []);
 }
 
-/** The note of the page whose text holds a text (the first one); null when none does within the budget. */
+/** The note of the page whose text holds a text (the first one); null when none does within the budget (0: one read). */
 async function findCard(page, text, budget = WAIT.element) {
   const found = await until(async () => {
-    const n = await cards(page).count();
-    for (let i = 0; i < n; i += 1) {
-      const card = cards(page).nth(i);
-      const t = await card.locator('[data-memo-content]').first().innerText().catch(() => '');
-      if (holds(t, text)) return card;
-    }
-    return null;
+    // One read of the texts there are now: it runs inside the wait.
+    const texts = await cards(page).evaluateAll((list) => list.map((a) => {
+      const c = a.querySelector('[data-memo-content]');
+      return (c && c.innerText) || '';
+    }));
+    const i = texts.findIndex((t) => holds(t, text));
+    return i >= 0 ? cards(page).nth(i) : null;
   }, budget);
   return found || null;
 }
@@ -333,7 +372,7 @@ async function findCard(page, text, budget = WAIT.element) {
 /** The note of the page whose text holds a text; a failure lists the notes the page shows. */
 async function needCard(world, text) {
   const page = world.page;
-  const card = await findCard(page, text);
+  const card = await findCard(page, text, wait(world));
   if (!card) {
     throw failure(page, `No note on the page holds "${text}".`, { found: quoted(await cardTexts(page)), hint: 'Check the text (letter case does not matter) and that the note belongs to this list: the timeline shows the account\'s own notes, the archive its archived ones.' });
   }
@@ -348,30 +387,31 @@ async function cardIndex(page, card) {
 /** Open the "More" menu of a note and pick an item of it; returns the response of the call it makes, if one is named. */
 async function noteAction(world, card, item, method) {
   const page = world.page;
-  await card.hover().catch(() => {});
-  await card.getByRole('button', { name: exactly('More') }).click();
+  // The "More" button shows when the pointer is over the note, as a person reaches it.
+  await card.hover({ timeout: wait(world, 'lookup') });
+  await webship.clickLocator(page, card.getByRole('button', { name: exactly('More') }), 'More', { world });
   const entry = page.getByRole('menuitem', { name: exactly(item) });
-  if (!(await until(() => entry.isVisible(), WAIT.element))) {
-    const offered = await page.locator('[role=menu] [role^=menuitem]').allTextContents().catch(() => []);
-    await page.keyboard.press('Escape').catch(() => {});
+  if (!(await until(() => entry.isVisible(), wait(world)))) {
+    const offered = await page.locator('[role=menu] [role^=menuitem]').allTextContents();
+    await page.keyboard.press('Escape');
     throw failure(page, `The menu of the note offers no "${item}".`, { found: quoted(offered), hint: 'A note offers Pin and Archive in the timeline, Restore and Delete in the archive; another account\'s note offers less.' });
   }
-  if (!method) { await entry.click(); return null; }
-  return actAndAwait(page, () => entry.click(), method);
+  if (!method) { await webship.clickLocator(page, entry, item, { world }); return null; }
+  return actAndAwait(page, () => webship.clickLocator(page, entry, item, { world }), method, wait(world, 'request'), world);
 }
 
 /** Pick a visibility in an open composer or edit form (its visibility menu). */
 async function pickVisibility(world, trigger, name) {
   const page = world.page;
   const v = visibility(name);
-  await trigger.click();
+  await webship.clickLocator(page, trigger, 'visibility', { world });
   const item = page.getByRole('menuitemradio', { name: exactly(v.menu) });
-  if (!(await until(() => item.isVisible(), WAIT.element))) {
-    await page.keyboard.press('Escape').catch(() => {});
+  if (!(await until(() => item.isVisible(), wait(world)))) {
+    await page.keyboard.press('Escape');
     throw failure(page, `The visibility menu offers no "${v.menu}".`, { hint: 'Open the composer first ("When I write the note ...").' });
   }
-  await item.click();
-  await until(async () => same(await trigger.getAttribute('aria-label').catch(() => ''), v.menu), WAIT.element);
+  await webship.clickLocator(page, item, v.menu, { world });
+  await until(async () => same(await trigger.getAttribute('aria-label', { timeout: wait(world, 'lookup') }), v.menu), wait(world));
 }
 
 /** Type text into an editor of the app: each line with Enter between, the way a person types. */
@@ -386,7 +426,7 @@ async function typeInto(page, editor, text) {
 
 /** Whether the composer writes plain text ("Markdown mode" of its Add menu, an account preference). */
 async function markdownMode(page, c) {
-  return /mbe-source-mode/.test((await c.editor.getAttribute('class').catch(() => '')) || '');
+  return /mbe-source-mode/.test((await c.editor.getAttribute('class')) || '');
 }
 
 /** Turn the composer's "Markdown mode" on or off (its Add menu); notes the first state so the scenario puts it back. */
@@ -395,12 +435,12 @@ async function setMarkdownMode(world, c, on) {
   const now = await markdownMode(page, c);
   if (now === on) return;
   if (world.amMarkdownWas === undefined) world.amMarkdownWas = { handle: world.amSignedIn, on: now };
-  await c.add.click();
+  await webship.clickLocator(page, c.add, 'Add', { world });
   const item = page.getByRole('menuitemcheckbox', { name: exactly('Markdown mode') });
-  await item.waitFor({ state: 'visible', timeout: WAIT.element });
-  await item.click();
-  await until(async () => (await markdownMode(page, c)) === on, WAIT.element);
-  await page.keyboard.press('Escape').catch(() => {});
+  await item.waitFor({ state: 'visible', timeout: wait(world) });
+  await webship.clickLocator(page, item, 'Markdown mode', { world });
+  await until(async () => (await markdownMode(page, c)) === on, wait(world));
+  await page.keyboard.press('Escape');
 }
 
 /** Write text in the composer of the timeline: as rich text, or as plain text that the app reads as markdown. */
@@ -422,12 +462,13 @@ async function saveNote(world) {
     throw failure(page, 'The composer cannot save: its Save button is off.', { found: fold(why).slice(0, 160), hint: 'Write the note first ("When I write the note ..."); an empty note is not saved.' });
   }
   const at = await mark(page);
-  const r = await actAndAwait(page, () => c.save.click(), 'CreateMemo');
+  const r = await actAndAwait(page, () => webship.clickLocator(page, c.save, 'Save', { world }), 'CreateMemo', wait(world, 'request'), world);
   if (!r || !r.ok()) {
     throw failure(page, `The app did not save the note${r ? ` (it answered ${r.status()})` : ' (no answer came back)'}.`, { found: quoted(await notes(page, at)), hint: 'Read the message on the page.' });
   }
   // Put the composer's mode back, as the account had it.
   if (world.amMarkdownWas && world.amMarkdownWas.handle === world.amSignedIn) {
+    // Best effort: the After hook puts the account's mode back through the API too, so a miss here must not fail the save.
     await setMarkdownMode(world, composer(page), world.amMarkdownWas.on).catch(() => {});
     world.amMarkdownWas = undefined;
   }
@@ -448,14 +489,14 @@ async function cardVisibility(card) {
 /** Open the settings at a section of its menu ("My Account", "Preferences", "Member", "System", ...). */
 async function openSettings(world, section) {
   const page = world.page;
-  if (!new URL(page.url()).pathname.startsWith('/setting')) await go(page, url(world, '/setting'));
+  if (!new URL(page.url()).pathname.startsWith('/setting')) await go(page, url(world, '/setting'), world);
   const link = page.locator('aside a[href^="/setting#"]').filter({ hasText: exactly(section) });
-  if (!(await until(() => link.first().isVisible(), WAIT.page))) {
-    const offered = await page.locator('aside a[href^="/setting#"]').allTextContents().catch(() => []);
+  if (!(await until(() => link.first().isVisible(), wait(world, 'page')))) {
+    const offered = await page.locator('aside a[href^="/setting#"]').allTextContents();
     throw failure(page, `The settings menu has no section "${section}".`, { found: quoted(offered), hint: 'The sections an administrator sees (Member, System, ...) are not in the menu of another account.' });
   }
-  await link.first().click();
-  await settle(page);
+  await webship.clickLocator(page, link.first(), section, { world });
+  await settle(page, wait(world, 'page'), world);
   return link.first();
 }
 
@@ -532,10 +573,12 @@ Before(async function () {
         }
       };
       new MutationObserver(scan).observe(document, { childList: true, subtree: true, characterData: true });
-    }).catch(() => {});
+    });
   }
 });
 
+// The clean-up is best effort: a call that fails here must not hide the scenario's own result, and the next run's
+// clean-up takes what is left (every note named "Webship test ...").
 After(async function () {
   // The settings a step changed, put back (last first).
   for (const restore of (this.amRestore || []).reverse()) await restore().catch(() => {});
@@ -556,7 +599,7 @@ After(async function () {
 });
 
 module.exports = {
-  WAIT, PREFIX, TOKEN_KEY, VISIBILITY, failure, friendly, hide, base, url, settings, resolveUser, until, fold, holds, same,
+  WAIT, wait, PREFIX, TOKEN_KEY, VISIBILITY, failure, friendly, hide, base, url, settings, resolveUser, until, fold, holds, same,
   escaped, exactly, quoted, visibility, settle, go, isCall, actAndAwait, currentUser, dropSession, notes, mark,
   signInForm, submitSignIn, closeWelcome, signInAs, composer, needComposer, cards, cardTexts, findCard, needCard,
   cardIndex, noteAction, pickVisibility, typeInto, markdownMode, setMarkdownMode, writeNote, saveNote, cardLink, cardVisibility,

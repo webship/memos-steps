@@ -28,16 +28,16 @@ function filters(page) {
 When(/^(I |we )*search the notes for "([^"]*)"$/, async function (pronounCase, text) {
   const page = this.page;
   const open = page.locator('aside').getByRole('button', { name: h.exactly('Search') });
-  if (!(await h.until(() => open.isVisible(), h.WAIT.element))) {
+  if (!(await h.until(() => open.isVisible(), h.wait(this)))) {
     throw h.failure(page, 'The page has no search: the sidebar shows no "Search" button.', { hint: 'Open the timeline first ("When I go to the timeline").' });
   }
   await open.click();
   const box = page.locator('[role=dialog] input:not([type="hidden"])').first();
-  await box.waitFor({ state: 'visible', timeout: h.WAIT.element });
+  await box.waitFor({ state: 'visible', timeout: h.wait(this) });
   await box.fill(text);
-  await h.actAndAwait(page, () => box.press('Enter'), 'ListMemos', 8000);
-  await h.until(() => new URL(page.url()).searchParams.get('filter'), h.WAIT.element);
-  await h.settle(page);
+  await h.actAndAwait(page, () => box.press('Enter'), 'ListMemos', h.wait(this, 'element'), this);
+  await h.until(() => new URL(page.url()).searchParams.get('filter'), h.wait(this));
+  await h.settle(page, h.wait(this, 'page'), this);
 });
 
 /**
@@ -57,11 +57,11 @@ When(/^(I |we )*filter the notes by the tag "#?([^"]*)"$/, async function (prono
   const page = this.page;
   const inList = page.locator('aside button').filter({ hasText: new RegExp(`^\\s*#?${h.escaped(tag)}\\s*$`, 'i') }).first();
   const inNote = h.cards(page).locator(`[data-memo-content] [data-tag]`).filter({ hasText: new RegExp(`^#${h.escaped(tag)}$`, 'i') }).first();
-  const target = await h.until(async () => ((await inList.isVisible().catch(() => false)) ? inList : ((await inNote.isVisible().catch(() => false)) ? inNote : null)), h.WAIT.element);
+  const target = await h.until(async () => ((await inList.isVisible().catch(() => false)) ? inList : ((await inNote.isVisible().catch(() => false)) ? inNote : null)), h.wait(this));
   if (!target) throw h.failure(page, `Neither the sidebar nor a note of the page shows the tag "#${tag}".`, { hint: 'The sidebar lists the tags of the account\'s notes; check the spelling.' });
-  await h.actAndAwait(page, () => target.click(), 'ListMemos', 8000);
-  await h.until(() => /tagSearch/.test(decodeURIComponent(page.url())), h.WAIT.element);
-  await h.settle(page);
+  await h.actAndAwait(page, () => target.click(), 'ListMemos', h.wait(this, 'element'), this);
+  await h.until(() => /tagSearch/.test(decodeURIComponent(page.url())), h.wait(this));
+  await h.settle(page, h.wait(this, 'page'), this);
 });
 
 /**
@@ -78,7 +78,7 @@ When(/^(I |we )*filter the notes by the tag "#?([^"]*)"$/, async function (prono
  */
 Then(/^the notes should be filtered by "([^"]*)"$/, async function (text) {
   const page = this.page;
-  const ok = await h.until(async () => (await filters(page).allInnerTexts()).some((t) => h.same(t.replace(/^#/, ''), text.replace(/^#/, ''))), h.WAIT.element);
+  const ok = await h.until(async () => (await filters(page).allInnerTexts()).some((t) => h.same(t.replace(/^#/, ''), text.replace(/^#/, ''))), h.wait(this));
   if (!ok) {
     throw h.failure(page, `The notes are not filtered by "${text}"; the filters: ${h.quoted(await filters(page).allInnerTexts())}.`, { hint: 'Search ("When I search the notes for ...") or pick a tag ("When I filter the notes by the tag ...") first.' });
   }
@@ -98,10 +98,10 @@ When(/^(I |we )*clear the note filters$/, async function (pronounCase) {
   const page = this.page;
   for (let i = 0; i < 10; i += 1) {
     const remove = page.locator('main button[aria-label="Remove filter"]').first();
-    if (!(await remove.isVisible().catch(() => false))) break;
-    await h.actAndAwait(page, () => remove.click(), 'ListMemos', 5000);
+    if (!(await remove.isVisible())) break;
+    await h.actAndAwait(page, () => remove.click(), 'ListMemos', h.wait(this, 'lookup'), this);
   }
-  await h.settle(page);
+  await h.settle(page, h.wait(this, 'page'), this);
 });
 
 /**
@@ -123,7 +123,7 @@ Then(/^the tag "#?([^"]*)" should be listed with (\d+) notes?$/, async function 
     const own = labels.find((l) => new RegExp(`^#${h.escaped(tag)},`, 'i').test(l));
     return { labels, n: own ? Number((own.match(/,\s*(\d+)/) || [])[1]) : null };
   };
-  const ok = await h.until(async () => (await read()).n === Number(count), h.WAIT.element);
+  const ok = await h.until(async () => (await read()).n === Number(count), h.wait(this));
   if (!ok) {
     const { labels, n } = await read();
     throw h.failure(page, n === null ? `The sidebar does not list the tag "#${tag}".` : `The sidebar lists "#${tag}" with ${n} notes, not ${count}.`, { found: h.quoted(labels), hint: 'The sidebar counts the account\'s own notes with the tag; archived notes do not count.' });
@@ -143,7 +143,7 @@ Then(/^the tag "#?([^"]*)" should be listed with (\d+) notes?$/, async function 
  */
 When(/^(I |we )*go to the notes of "([^"]*)"$/, async function (pronounCase, handle) {
   const user = h.resolveUser(this, handle);
-  await h.go(this.page, h.url(this, `/?creator=${encodeURIComponent(user.username)}`));
+  await h.go(this.page, h.url(this, `/?creator=${encodeURIComponent(user.username)}`), this);
   await h.closeWelcome(this.page);
 });
 
@@ -159,5 +159,5 @@ When(/^(I |we )*go to the notes of "([^"]*)"$/, async function (pronounCase, han
  *
  */
 When(/^(I |we )*go to the public notes$/, async function (pronounCase) {
-  await h.go(this.page, h.url(this, '/explore'));
+  await h.go(this.page, h.url(this, '/explore'), this);
 });

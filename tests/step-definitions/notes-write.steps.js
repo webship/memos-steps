@@ -121,7 +121,7 @@ When(/^(I |we )*post the note "([^"]*)"(?: for "([^"]*)")?$/, async function (pr
 Then(/^a new note should start as "([^"]*)"$/, async function (name) {
   const v = h.visibility(name);
   const c = await h.needComposer(this);
-  const now = await h.until(async () => { const l = await c.visibility.getAttribute('aria-label'); return h.same(l, v.menu) ? l : ''; }, h.WAIT.element);
+  const now = await h.until(async () => { const l = await c.visibility.getAttribute('aria-label'); return h.same(l, v.menu) ? l : ''; }, h.wait(this));
   if (!now) {
     throw h.failure(this.page, `A new note starts as "${await c.visibility.getAttribute('aria-label')}", not "${v.menu}".`, { hint: 'The account sets its default in Settings, Preferences, "Default memo visibility"; a page loaded before the change shows the old one.' });
   }
@@ -141,7 +141,7 @@ Then(/^a new note should start as "([^"]*)"$/, async function (name) {
  */
 Then(/^an empty note should not be saved$/, async function () {
   const c = await h.needComposer(this);
-  const off = await h.until(() => c.save.isDisabled(), h.WAIT.element);
+  const off = await h.until(() => c.save.isDisabled(), h.wait(this));
   if (!off) {
     throw h.failure(this.page, 'The composer offers to save an empty note: its Save button is on.', { found: h.fold(await c.editor.innerText()).slice(0, 120), hint: 'The composer must be empty; a note written before the step is still in it.' });
   }

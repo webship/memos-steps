@@ -1,6 +1,6 @@
 {
   "name": "@webship-js/memos-steps",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Cucumber step definitions for self-hosted notes apps of the Memos kind, a pack for webship-js (Playwright and Cucumber): signing in and its refusals, the first administrator, sign-up refusals and whether sign-up is open, writing a note with tags and markdown, its visibility (only me, signed-in users, everyone), pin, archive, restore and delete, tasks, search and the tag filter, another account's notes and the public ones a visitor sees, comments and reactions, attachments, the account's settings, and the administrator's members and instance switches. What a scenario makes is removed at its end.",
   "main": "tests/step-definitions/notes-helpers.js",
   "files": [
@@ -62,11 +62,11 @@
     "node": ">= 24.0"
   },
   "peerDependencies": {
-    "webship-js": "^2.0.21"
+    "webship-js": "^2.0.22"
   },
   "devDependencies": {
     "tsx": "^4.23.0",
-    "webship-js": "^2.0.21"
+    "webship-js": "^2.0.22"
   },
   "overrides": {
     "@cucumber/cucumber": "^12"
